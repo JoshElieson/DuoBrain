@@ -1,20 +1,26 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+
+import { BrainBuddiesProvider } from './src/state/brainBuddiesContext';
+import { BrainBuddiesScreen } from './src/screens/BrainBuddiesScreen';
+import { HomeScreen } from './src/screens/HomeScreen';
+import { ResultsScreen } from './src/screens/ResultsScreen';
+
+type AppRoute = 'home' | 'results' | 'brainBuddies';
 
 export default function App() {
+  const [route, setRoute] = useState<AppRoute>('results');
+
   return (
-    <View style={styles.container}>
-      <Text>Open up App.tsx to start working on your app!</Text>
-      <StatusBar style="auto" />
-    </View>
+    <BrainBuddiesProvider>
+      {route === 'home' ? (
+        <HomeScreen onViewResults={() => setRoute('results')} onOpenBuddies={() => setRoute('brainBuddies')} />
+      ) : null}
+      {route === 'results' ? (
+        <ResultsScreen onReturnHome={() => setRoute('home')} onOpenBuddies={() => setRoute('brainBuddies')} />
+      ) : null}
+      {route === 'brainBuddies' ? <BrainBuddiesScreen onReturnHome={() => setRoute('home')} /> : null}
+      <StatusBar style="dark" />
+    </BrainBuddiesProvider>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
