@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 import { colors, radius, spacing, typography } from '../../theme/tokens';
 import type { ChatMessage } from '../../types/chat';
@@ -16,6 +17,10 @@ import { formatChatTimestamp } from '../../utils/formatChatTimestamp';
 import { safetyService } from '../../services/safetyService';
 
 import { ICEBREAKER_PROMPTS } from './icebreakers';
+import { TypingIndicator } from './TypingIndicator';
+
+const COMPOSE_BAR_HEIGHT = 48;
+const SEND_BUTTON_SIZE = 36;
 
 export interface ChatPanelProps {
   currentUserId: string;
@@ -30,6 +35,12 @@ export interface ChatPanelProps {
   onPressReport?: () => void;
   /** Compact mode for embedding in puzzle room */
   compact?: boolean;
+  /** Hide the built-in header when the parent renders partner context */
+  hideHeader?: boolean;
+  /** When true, shows an animated … indicator above the compose bar */
+  partnerIsTyping?: boolean;
+  /** Called when the local user starts or stops typing in the compose field */
+  onTypingChange?: (isTyping: boolean) => void;
 }
 
 function isOwnMessage(m: ChatMessage, currentUserId: string): boolean {
@@ -46,9 +57,15 @@ export function ChatPanel({
   onProfanityBlocked,
   onPressReport,
   compact = false,
+  hideHeader = false,
+  partnerIsTyping = false,
+  onTypingChange,
 }: ChatPanelProps) {
   const [draft, setDraft] = useState('');
   const listRef = useRef<FlatList<ChatMessage>>(null);
+  const typingActiveRef = useRef(false);
+  const typingStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const userMessageCount = messages.filter((m) => m.type === 'user').length;
   const showIcebreakers = userMessageCount < icebreakerThreshold;
@@ -60,6 +77,60 @@ export function ChatPanel({
     });
   }, [messages.length]);
 
+  useEffect(() => {
+    if (!partnerIsTyping) return;
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToEnd({ animated: true });
+    });
+  }, [partnerIsTyping]);
+
+  const clearTypingTimers = useCallback(() => {
+    if (typingStartTimerRef.current) {
+      clearTimeout(typingStartTimerRef.current);
+      typingStartTimerRef.current = null;
+    }
+    if (typingStopTimerRef.current) {
+      clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+  }, []);
+
+  const setLocalTyping = useCallback(
+    (active: boolean) => {
+      if (!onTypingChange || typingActiveRef.current === active) return;
+      typingActiveRef.current = active;
+      onTypingChange(active);
+    },
+    [onTypingChange],
+  );
+
+  const handleDraftChange = useCallback(
+    (text: string) => {
+      setDraft(text);
+      if (!onTypingChange) return;
+
+      clearTypingTimers();
+
+      if (!text.trim()) {
+        setLocalTyping(false);
+        return;
+      }
+
+      typingStartTimerRef.current = setTimeout(() => {
+        typingStartTimerRef.current = null;
+        setLocalTyping(true);
+      }, 300);
+
+      typingStopTimerRef.current = setTimeout(() => {
+        typingStopTimerRef.current = null;
+        setLocalTyping(false);
+      }, 2000);
+    },
+    [clearTypingTimers, onTypingChange, setLocalTyping],
+  );
+
+  useEffect(() => () => clearTypingTimers(), [clearTypingTimers]);
+
   const handleSend = useCallback(() => {
     const moderation = safetyService.moderateChatMessage({ text: draft, mode: profanityMode });
     if (!moderation.accepted) {
@@ -68,9 +139,11 @@ export function ChatPanel({
     }
     const text = moderation.text;
     if (!text.trim()) return;
+    clearTypingTimers();
+    setLocalTyping(false);
     onSendMessage(text);
     setDraft('');
-  }, [draft, onProfanityBlocked, onSendMessage, profanityMode]);
+  }, [clearTypingTimers, draft, onProfanityBlocked, onSendMessage, profanityMode, setLocalTyping]);
 
   const applyPrompt = useCallback((prompt: string) => {
     setDraft((d) => (d.trim() ? `${d.trim()} ` : '') + prompt);
@@ -82,9 +155,6 @@ export function ChatPanel({
         return (
           <View style={styles.systemRow}>
             <Text style={styles.systemText}>{item.body}</Text>
-            <Text style={styles.timestampMuted}>
-              {formatChatTimestamp(item.createdAt)}
-            </Text>
           </View>
         );
       }
@@ -108,45 +178,37 @@ export function ChatPanel({
   );
 
   const keyExtractor = useCallback((item: ChatMessage) => item.id, []);
+  const canSend = draft.trim().length > 0;
+
+  const useKeyboardAvoiding = Platform.OS === 'ios' && !hideHeader;
+  const Container = useKeyboardAvoiding ? KeyboardAvoidingView : View;
+  const containerProps = useKeyboardAvoiding
+    ? {
+        behavior: 'padding' as const,
+        keyboardVerticalOffset: compact ? 0 : 64,
+      }
+    : {};
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.root, compact && styles.rootCompact]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={compact ? 0 : 64}
+    <Container
+      {...containerProps}
+      style={[styles.root, compact && styles.rootCompact, hideHeader && styles.rootEmbedded]}
     >
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Partner chat</Text>
-        <Text style={styles.headerSubtitle}>Text only · stay on the puzzle</Text>
-        {onPressReport ? (
-          <Pressable onPress={onPressReport} hitSlop={8} style={styles.reportLink}>
-            <Text style={styles.reportLinkText}>Report</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {showIcebreakers ? (
-        <View style={styles.icebreakerSection}>
-          <Text style={styles.icebreakerLabel}>Icebreakers</Text>
-          <View style={styles.icebreakerChips}>
-            {ICEBREAKER_PROMPTS.map((prompt) => (
-              <Pressable
-                key={prompt}
-                onPress={() => applyPrompt(prompt)}
-                style={({ pressed }) => [
-                  styles.chip,
-                  pressed && styles.chipPressed,
-                ]}
-              >
-                <Text style={styles.chipText}>{prompt}</Text>
-              </Pressable>
-            ))}
-          </View>
+      {hideHeader ? null : (
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Partner chat</Text>
+          <Text style={styles.headerSubtitle}>Text only · stay on the puzzle</Text>
+          {onPressReport ? (
+            <Pressable onPress={onPressReport} hitSlop={8} style={styles.reportLink}>
+              <Text style={styles.reportLinkText}>Report</Text>
+            </Pressable>
+          ) : null}
         </View>
-      ) : null}
+      )}
 
       <FlatList
         ref={listRef}
+        style={styles.messageList}
         data={messages}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
@@ -154,30 +216,56 @@ export function ChatPanel({
         onContentSizeChange={() =>
           listRef.current?.scrollToEnd({ animated: false })
         }
+        ListFooterComponent={
+          partnerIsTyping ? <TypingIndicator partnerDisplayName={partnerDisplayName} /> : null
+        }
       />
 
-      <View style={styles.inputRow}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Message your partner…"
-          placeholderTextColor={colors.textMuted}
-          style={styles.input}
-          multiline
-          maxLength={2000}
-          editable
-        />
-        <Pressable
-          onPress={handleSend}
-          style={({ pressed }) => [
-            styles.sendButton,
-            pressed && styles.sendButtonPressed,
-          ]}
-        >
-          <Text style={styles.sendButtonLabel}>Send</Text>
-        </Pressable>
+      <View style={styles.composeFooter}>
+        {showIcebreakers ? (
+          <View style={styles.icebreakerChips}>
+            {ICEBREAKER_PROMPTS.map((prompt) => (
+              <Pressable
+                key={prompt}
+                onPress={() => applyPrompt(prompt)}
+                style={({ pressed }) => [styles.chip, pressed && styles.chipPressed]}
+              >
+                <Text style={styles.chipText}>{prompt}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        <View style={[styles.composeRow, showIcebreakers && styles.composeRowWithPrompts]}>
+          <View style={styles.inputCapsule}>
+            <TextInput
+              value={draft}
+              onChangeText={handleDraftChange}
+              placeholder="Message your partner…"
+              placeholderTextColor={colors.textMuted}
+              style={styles.input}
+              maxLength={2000}
+              editable
+              returnKeyType="send"
+              onSubmitEditing={handleSend}
+            />
+            <Pressable
+              onPress={handleSend}
+              disabled={!canSend}
+              style={({ pressed }) => [
+                styles.sendCircle,
+                !canSend && styles.sendCircleDisabled,
+                pressed && canSend && styles.sendCirclePressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Send message"
+            >
+              <Ionicons name="arrow-up" size={20} color="#fff" />
+            </Pressable>
+          </View>
+        </View>
       </View>
-    </KeyboardAvoidingView>
+    </Container>
   );
 }
 
@@ -193,6 +281,16 @@ const styles = StyleSheet.create({
   },
   rootCompact: {
     minHeight: 220,
+  },
+  rootEmbedded: {
+    borderWidth: 0,
+    borderRadius: 0,
+    flex: 1,
+    minHeight: 0,
+  },
+  messageList: {
+    flex: 1,
+    minHeight: 0,
   },
   header: {
     paddingHorizontal: spacing.lg,
@@ -223,18 +321,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.accent,
   },
-  icebreakerSection: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    backgroundColor: colors.background,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  icebreakerLabel: {
-    fontSize: typography.caption,
-    fontWeight: '600',
-    color: colors.textSecondary,
-    marginBottom: spacing.sm,
+  composeFooter: {
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.md,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
   },
   icebreakerChips: {
     flexDirection: 'row',
@@ -303,64 +394,65 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     alignSelf: 'flex-end',
   },
-  timestampMuted: {
-    marginTop: spacing.xs,
-    fontSize: typography.caption,
-    color: colors.textMuted,
-    textAlign: 'center',
-  },
   systemRow: {
-    alignSelf: 'center',
+    width: '100%',
+    alignItems: 'center',
     marginBottom: spacing.md,
-    maxWidth: '92%',
+    paddingHorizontal: spacing.sm,
   },
   systemText: {
     textAlign: 'center',
     fontSize: typography.small,
-    color: colors.textSecondary,
-    backgroundColor: colors.surfaceMuted,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    overflow: 'hidden',
+    color: colors.textMuted,
+    lineHeight: typography.lineHeight.small,
   },
-  inputRow: {
+  composeRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
+    alignItems: 'center',
+  },
+  composeRowWithPrompts: {
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    gap: spacing.sm,
+    paddingTop: spacing.sm,
+  },
+  inputCapsule: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: COMPOSE_BAR_HEIGHT,
+    borderRadius: radius.full,
     backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.xs,
+    gap: spacing.sm,
   },
   input: {
     flex: 1,
-    minHeight: 44,
-    maxHeight: 120,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    height: COMPOSE_BAR_HEIGHT,
+    paddingVertical: 0,
     fontSize: typography.body,
     color: colors.text,
-    backgroundColor: colors.background,
+    backgroundColor: 'transparent',
+    ...Platform.select({
+      web: { outlineStyle: 'none' as const },
+      default: {},
+    }),
   },
-  sendButton: {
+  sendCircle: {
+    width: SEND_BUTTON_SIZE,
+    height: SEND_BUTTON_SIZE,
+    borderRadius: SEND_BUTTON_SIZE / 2,
     backgroundColor: colors.accent,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    minHeight: 44,
+    alignItems: 'center',
     justifyContent: 'center',
   },
-  sendButtonPressed: {
+  sendCirclePressed: {
     opacity: 0.88,
+    transform: [{ scale: 0.96 }],
   },
-  sendButtonLabel: {
-    color: '#fff',
-    fontSize: typography.body,
-    fontWeight: '600',
+  sendCircleDisabled: {
+    opacity: 0.4,
   },
 });

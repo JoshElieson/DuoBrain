@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type View as RNView } from 'react-native';
 
 import { colors, radius, spacing, typography } from '../../theme/tokens';
 
@@ -10,6 +10,7 @@ export interface PartnerRatingProps {
   selected?: PartnerRatingChoice | null;
   onSelect: (choice: PartnerRatingChoice) => void;
   onReportOrBlock: () => void;
+  reportButtonRef?: React.RefObject<RNView>;
 }
 
 const OPTIONS: { key: PartnerRatingChoice; label: string; hint: string }[] = [
@@ -23,6 +24,7 @@ export function PartnerRating({
   selected,
   onSelect,
   onReportOrBlock,
+  reportButtonRef,
 }: PartnerRatingProps) {
   return (
     <View style={styles.card}>
@@ -49,7 +51,11 @@ export function PartnerRating({
 
       <View style={styles.divider} />
 
-      <Pressable onPress={onReportOrBlock} style={styles.reportRow}>
+      <Pressable
+        ref={reportButtonRef as React.Ref<RNView>}
+        onPress={onReportOrBlock}
+        style={styles.reportRow}
+      >
         <Text style={styles.reportText}>Report or block this partner</Text>
         <Text style={styles.reportChevron}>›</Text>
       </Pressable>

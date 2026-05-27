@@ -14,9 +14,15 @@ export interface AddBrainBuddyInput {
   buddyUserId: string;
 }
 
+export interface RemoveBrainBuddyInput {
+  userId: string;
+  buddyUserId: string;
+}
+
 export interface SocialRepository {
   listBrainBuddies(userId: string): Promise<BrainBuddyRelationship[]>;
   addBrainBuddy(input: AddBrainBuddyInput): Promise<BrainBuddyRelationship>;
+  removeBrainBuddy(input: RemoveBrainBuddyInput): Promise<boolean>;
   savePartnerRating(input: SubmitPartnerRatingInput): Promise<PartnerRating>;
 }
 
@@ -45,6 +51,14 @@ function createInMemorySocialRepository(): SocialRepository {
       brainBuddies.push(relationship);
       return relationship;
     },
+    async removeBrainBuddy(input) {
+      const index = brainBuddies.findIndex(
+        (item) => item.userId === input.userId && item.buddyUserId === input.buddyUserId,
+      );
+      if (index === -1) return false;
+      brainBuddies.splice(index, 1);
+      return true;
+    },
     async savePartnerRating(input) {
       const rating: PartnerRating = {
         id: `rating-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -63,6 +77,7 @@ function createInMemorySocialRepository(): SocialRepository {
 export interface SocialService {
   submitPartnerRating(input: SubmitPartnerRatingInput): Promise<PartnerRating>;
   addBrainBuddy(input: AddBrainBuddyInput): Promise<BrainBuddyRelationship>;
+  removeBrainBuddy(input: RemoveBrainBuddyInput): Promise<boolean>;
   listBrainBuddies(userId: string): Promise<Array<BrainBuddyRelationship & { buddy: User }>>;
 }
 
@@ -73,6 +88,9 @@ export function createSocialService(repository: SocialRepository): SocialService
     },
     async addBrainBuddy(input) {
       return repository.addBrainBuddy(input);
+    },
+    async removeBrainBuddy(input) {
+      return repository.removeBrainBuddy(input);
     },
     async listBrainBuddies(userId) {
       const relationships = await repository.listBrainBuddies(userId);

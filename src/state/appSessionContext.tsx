@@ -10,6 +10,7 @@ interface AppSessionState {
   activePuzzleSession: PuzzleSession | null;
   matchmakingStatus: MatchmakingStatus | null;
   currentPlayerRole: PlayerSlot | null;
+  pendingInviteId: string | null;
 }
 
 interface AppSessionActions {
@@ -18,6 +19,7 @@ interface AppSessionActions {
   setActivePuzzleSession: (session: PuzzleSession | null) => void;
   setMatchmakingStatus: (status: MatchmakingStatus | null) => void;
   setCurrentPlayerRole: (role: PlayerSlot | null) => void;
+  setPendingInviteId: (inviteId: string | null) => void;
   clearActiveSessionState: () => void;
 }
 
@@ -42,12 +44,14 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
   const [activePuzzleSession, setActivePuzzleSession] = useState<PuzzleSession | null>(null);
   const [matchmakingStatus, setMatchmakingStatus] = useState<MatchmakingStatus | null>(null);
   const [currentPlayerRole, setCurrentPlayerRole] = useState<PlayerSlot | null>(null);
+  const [pendingInviteId, setPendingInviteId] = useState<string | null>(null);
 
   const clearActiveSessionState = () => {
     setActiveDailyPuzzle(null);
     setActivePuzzleSession(null);
     setMatchmakingStatus(null);
     setCurrentPlayerRole(null);
+    setPendingInviteId(null);
   };
 
   const actions = useMemo<AppSessionActions>(
@@ -57,6 +61,7 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
       setActivePuzzleSession,
       setMatchmakingStatus,
       setCurrentPlayerRole,
+      setPendingInviteId,
       clearActiveSessionState,
     }),
     [],
@@ -78,6 +83,7 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
       activePuzzleSession,
       matchmakingStatus,
       currentPlayerRole,
+      pendingInviteId,
       actions,
       selectors,
     }),
@@ -87,6 +93,7 @@ export function AppSessionProvider({ children }: { children: React.ReactNode }) 
       activePuzzleSession,
       matchmakingStatus,
       currentPlayerRole,
+      pendingInviteId,
       actions,
       selectors,
     ],

@@ -16,6 +16,7 @@ interface BrainBuddiesContextValue {
   loading: boolean;
   isBuddy: (partnerId: string) => boolean;
   addBuddy: (partnerId: string) => Promise<void>;
+  removeBuddy: (partnerId: string) => Promise<void>;
   refreshBuddies: () => Promise<void>;
 }
 
@@ -60,9 +61,15 @@ export function BrainBuddiesProvider({ children }: { children: React.ReactNode }
     await refreshBuddies();
   };
 
+  const removeBuddy = async (partnerId: string) => {
+    if (!isBuddy(partnerId)) return;
+    await socialService.removeBrainBuddy({ userId: currentUser.id, buddyUserId: partnerId });
+    await refreshBuddies();
+  };
+
   return (
     <BrainBuddiesContext.Provider
-      value={{ currentUser, buddies, loading, isBuddy, addBuddy, refreshBuddies }}
+      value={{ currentUser, buddies, loading, isBuddy, addBuddy, removeBuddy, refreshBuddies }}
     >
       {children}
     </BrainBuddiesContext.Provider>

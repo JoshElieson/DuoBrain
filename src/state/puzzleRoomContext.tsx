@@ -1,8 +1,10 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import type { ChatMessage } from '@/types/chat';
 import type { HintTier, PuzzleSession } from '@/types/puzzle';
 import { puzzleRoomService } from '@/services/puzzleRoomService';
+import { isGameCompleteChatCommand } from '@/utils/gameCompleteTrigger';
+import { getPartnerFromSession } from '@/utils/puzzleHelpers';
 
 type SubmissionState = 'idle' | 'pending' | 'resolved';
 
@@ -19,14 +21,23 @@ interface PuzzleRoomContextValue {
   partnerDisplayName: string;
   partnerPresence: 'online' | 'away' | 'disconnected';
   puzzleTitle: string;
+  puzzleDateAvailable: string;
   sharedPrompt: string;
+  partnerId: string | null;
+  isGameComplete: boolean;
   privateClues: string[];
   messages: ChatMessage[];
+  partnerIsTyping: boolean;
   activeHint: HintTier | null;
   submission: SubmissionStatus;
-  enterRoomFromMatchmaking: () => Promise<PuzzleSession | null>;
-  refreshRoom: () => Promise<PuzzleSession | null>;
+  enterRoomFromMatchmaking: (
+    sessionId?: string,
+    userId?: string,
+  ) => Promise<PuzzleSession | null>;
+  enterRoomFromSession: (session: PuzzleSession, currentUserId: string) => Promise<PuzzleSession | null>;
+  refreshRoom: (sessionId?: string, userId?: string) => Promise<PuzzleSession | null>;
   sendMessage: (body: string) => Promise<void>;
+  notifyTyping: (isTyping: boolean) => void;
   consumeHint: () => Promise<void>;
   submitAnswer: (answer: string) => Promise<boolean>;
 }
@@ -40,9 +51,11 @@ export function PuzzleRoomProvider({ children }: { children: React.ReactNode }) 
   const [partnerDisplayName, setPartnerDisplayName] = useState('');
   const [partnerPresence, setPartnerPresence] = useState<'online' | 'away' | 'disconnected'>('away');
   const [puzzleTitle, setPuzzleTitle] = useState('');
+  const [puzzleDateAvailable, setPuzzleDateAvailable] = useState('');
   const [sharedPrompt, setSharedPrompt] = useState('');
   const [privateClues, setPrivateClues] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [partnerIsTyping, setPartnerIsTyping] = useState(false);
   const [activeHint, setActiveHint] = useState<HintTier | null>(null);
   const [submission, setSubmission] = useState<SubmissionStatus>({
     state: 'idle',
@@ -50,50 +63,106 @@ export function PuzzleRoomProvider({ children }: { children: React.ReactNode }) 
     message: '',
   });
 
-  const hydrateRoom = useCallback(async (): Promise<PuzzleSession> => {
-    const sessionId = puzzleRoomService.getDefaultSessionId();
-    const details = await puzzleRoomService.getSessionDetails(sessionId);
-    const clues = await puzzleRoomService.getMyPrivateClues({
-      sessionId,
-      requesterId: details.currentUserId,
-    });
+  const hydrateRoom = useCallback(
+    async (sessionId?: string, userId?: string): Promise<PuzzleSession> => {
+      const resolvedSessionId = sessionId ?? puzzleRoomService.getActiveSessionId();
+      const details = await puzzleRoomService.getSessionDetails(resolvedSessionId);
+      const requesterId = userId ?? details.currentUserId;
+      const clues = await puzzleRoomService.getMyPrivateClues({
+        sessionId: resolvedSessionId,
+        requesterId,
+      });
 
     setSession(details.session);
-    setCurrentUserId(details.currentUserId);
+    setCurrentUserId(requesterId);
     setPartnerDisplayName(details.partnerDisplayName);
     setPartnerPresence(details.partnerPresence);
     setPuzzleTitle(details.puzzleTitle);
+    setPuzzleDateAvailable(details.puzzleDateAvailable);
     setSharedPrompt(details.sharedPrompt);
     setPrivateClues(clues);
     setMessages(details.messages);
     setActiveHint(details.activeHint);
     return details.session;
-  }, []);
+    },
+    [],
+  );
 
-  const refreshRoom = useCallback(async (): Promise<PuzzleSession | null> => {
-    setLoading(true);
-    try {
-      return await hydrateRoom();
-    } finally {
-      setLoading(false);
+  const refreshRoom = useCallback(
+    async (sessionId?: string, userId?: string): Promise<PuzzleSession | null> => {
+      setLoading(true);
+      try {
+        return await hydrateRoom(sessionId, userId);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [hydrateRoom],
+  );
+
+  const enterRoomFromMatchmaking = useCallback(
+    async (sessionId?: string, userId?: string) => {
+      return refreshRoom(sessionId, userId);
+    },
+    [refreshRoom],
+  );
+
+  const enterRoomFromSession = useCallback(
+    async (session: PuzzleSession, currentUserId: string) => {
+      puzzleRoomService.registerSession(session, currentUserId);
+      return refreshRoom(session.id, currentUserId);
+    },
+    [refreshRoom],
+  );
+
+  useEffect(() => {
+    if (!session || !currentUserId) {
+      setPartnerIsTyping(false);
+      return;
     }
-  }, [hydrateRoom]);
 
-  const enterRoomFromMatchmaking = useCallback(async () => {
-    return refreshRoom();
-  }, [refreshRoom]);
+    const syncPartnerTyping = () => {
+      setPartnerIsTyping(puzzleRoomService.getPartnerTyping(session.id, currentUserId));
+    };
+
+    syncPartnerTyping();
+    return puzzleRoomService.subscribeTyping((sessionId) => {
+      if (sessionId === session.id) {
+        syncPartnerTyping();
+      }
+    });
+  }, [session, currentUserId]);
+
+  const notifyTyping = useCallback(
+    (isTyping: boolean) => {
+      if (!session || !currentUserId) return;
+      puzzleRoomService.signalTyping({
+        sessionId: session.id,
+        userId: currentUserId,
+        isTyping,
+      });
+    },
+    [currentUserId, session],
+  );
 
   const sendMessage = useCallback(
     async (body: string) => {
       if (!session || !currentUserId) return;
+      notifyTyping(false);
       const next = await puzzleRoomService.sendMessage({
         sessionId: session.id,
         senderId: currentUserId,
         body,
       });
       setMessages((prev) => [...prev, next]);
+
+      if (session.status !== 'completed' && isGameCompleteChatCommand(body)) {
+        const result = await puzzleRoomService.completeGame({ sessionId: session.id });
+        setSession(result.session);
+        setMessages(result.messages);
+      }
     },
-    [currentUserId, session],
+    [currentUserId, notifyTyping, session],
   );
 
   const consumeHint = useCallback(async () => {
@@ -118,6 +187,10 @@ export function PuzzleRoomProvider({ children }: { children: React.ReactNode }) 
     [session],
   );
 
+  const partnerId =
+    session && currentUserId ? getPartnerFromSession(session, currentUserId) ?? null : null;
+  const isGameComplete = session?.status === 'completed';
+
   const value = useMemo<PuzzleRoomContextValue>(
     () => ({
       loading,
@@ -125,15 +198,21 @@ export function PuzzleRoomProvider({ children }: { children: React.ReactNode }) 
       currentUserId,
       partnerDisplayName,
       partnerPresence,
+      partnerId,
       puzzleTitle,
+      puzzleDateAvailable,
       sharedPrompt,
       privateClues,
       messages,
+      partnerIsTyping,
       activeHint,
       submission,
+      isGameComplete,
       enterRoomFromMatchmaking,
+      enterRoomFromSession,
       refreshRoom,
       sendMessage,
+      notifyTyping,
       consumeHint,
       submitAnswer,
     }),
@@ -143,15 +222,21 @@ export function PuzzleRoomProvider({ children }: { children: React.ReactNode }) 
       currentUserId,
       partnerDisplayName,
       partnerPresence,
+      partnerId,
       puzzleTitle,
+      puzzleDateAvailable,
       sharedPrompt,
       privateClues,
       messages,
+      partnerIsTyping,
       activeHint,
       submission,
+      isGameComplete,
       enterRoomFromMatchmaking,
+      enterRoomFromSession,
       refreshRoom,
       sendMessage,
+      notifyTyping,
       consumeHint,
       submitAnswer,
     ],

@@ -20,6 +20,8 @@ export const colors = {
   danger: '#A03535',
   dangerSurface: '#FCECEC',
   warning: '#8A6D3B',
+  commend: '#C99700',
+  commendSurface: '#FFF6D6',
   // Backward-compatible aliases
   canvas: '#F7F4EF',
   accentMuted: '#D8EEDF',

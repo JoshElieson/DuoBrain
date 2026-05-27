@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { ReportUserModal, SafetyExplainer } from '@/features/safety';
+import { ReportUserModal, SafetyExplainer, toSafetyReportFields } from '@/features/safety';
 import { APP_ROUTES } from '@/navigation/routes';
 import { safetyService } from '@/services/safetyService';
 import { useBrainBuddies } from '@/state/brainBuddiesContext';
@@ -16,6 +16,7 @@ export function SafetyReportScreen() {
   const router = useRouter();
   const { currentUser } = useBrainBuddies();
   const [reportOpen, setReportOpen] = useState(false);
+  const reportButtonRef = useRef<View>(null);
 
   return (
     <>
@@ -30,7 +31,11 @@ export function SafetyReportScreen() {
         <SafetyExplainer />
 
         <View style={styles.card}>
-          <Pressable style={styles.primaryButton} onPress={() => setReportOpen(true)}>
+          <Pressable
+            ref={reportButtonRef}
+            style={styles.primaryButton}
+            onPress={() => setReportOpen(true)}
+          >
             <Text style={styles.primaryButtonText}>Submit a safety report</Text>
           </Pressable>
           <Pressable
@@ -59,15 +64,16 @@ export function SafetyReportScreen() {
 
       <ReportUserModal
         visible={reportOpen}
+        anchorRef={reportButtonRef}
         partnerDisplayName={MOCK_PARTNER_NAME}
         onClose={() => setReportOpen(false)}
-        onSubmitReport={async ({ reason, details }) => {
+        onSubmitReport={async ({ reasons, details }) => {
+          const report = toSafetyReportFields(reasons, details);
           await safetyService.submitSafetyReport({
             reporterId: currentUser.id,
             reportedUserId: MOCK_PARTNER_ID,
             sessionId: MOCK_SESSION_ID,
-            reason,
-            details,
+            ...report,
           });
           Alert.alert('Report submitted', 'Thanks for helping us keep partner chats safe and respectful.');
         }}

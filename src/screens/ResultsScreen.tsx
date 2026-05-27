@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { PartnerRating, type PartnerRatingChoice, ReportUserModal, SafetyExplainer } from '@/features/safety';
+import {
+  PartnerRating,
+  type PartnerRatingChoice,
+  ReportUserModal,
+  SafetyExplainer,
+  toSafetyReportFields,
+} from '@/features/safety';
 import { mockPuzzleSession } from '@/data/mockSession';
 import { mockUsers } from '@/data/mockUsers';
 import { APP_ROUTES } from '@/navigation/routes';
@@ -24,6 +30,7 @@ export function ResultsScreen() {
   const { addBuddy, currentUser, isBuddy } = useBrainBuddies();
   const [rating, setRating] = useState<PartnerRatingChoice | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const reportButtonRef = useRef<View>(null);
 
   const me = mockUsers.find((u) => u.id === mockPuzzleSession.playerAId)!;
   const partner = mockUsers.find((u) => u.id === mockPuzzleSession.playerBId)!;
@@ -64,6 +71,7 @@ export function ResultsScreen() {
             });
           }}
           onReportOrBlock={() => setReportOpen(true)}
+          reportButtonRef={reportButtonRef}
         />
 
         <View style={styles.actionsCard}>
@@ -87,15 +95,16 @@ export function ResultsScreen() {
 
       <ReportUserModal
         visible={reportOpen}
+        anchorRef={reportButtonRef}
         partnerDisplayName={partner.displayName}
         onClose={() => setReportOpen(false)}
-        onSubmitReport={async ({ reason, details }) => {
+        onSubmitReport={async ({ reasons, details }) => {
+          const report = toSafetyReportFields(reasons, details);
           await safetyService.submitSafetyReport({
             reporterId: currentUser.id,
             reportedUserId: partner.id,
             sessionId: mockPuzzleSession.id,
-            reason,
-            details,
+            ...report,
           });
           Alert.alert('Report submitted', 'Thanks for helping keep partner play respectful and safe.');
         }}
